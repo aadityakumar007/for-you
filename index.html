@@ -29,16 +29,24 @@
   <script>
   (() => {
     const form = document.querySelector('form'), field = document.getElementById('password'), button = form.querySelector('button'), note = form.querySelector('p');
-    const locked = fetch('locked.bin').then(r => { if (!r.ok) throw new Error('missing'); return r.arrayBuffer(); }); locked.catch(() => {});
+    const SIZE = 2984582;                                                        // bytes in locked.bin, filled in by lock.mjs
+    let got = 0, opening = false;
+    const progress = () => { if (opening) note.textContent = got < SIZE ? `Loading… ${Math.floor(got / SIZE * 100)}%` : 'Opening…'; };
+    const locked = (async () => {                                          // starts at once, while the password is being typed
+      const r = await fetch('locked.bin'); if (!r.ok) throw new Error('missing');
+      const reader = r.body.getReader(), parts = [];
+      for (let p; !(p = await reader.read()).done;) { parts.push(p.value); got += p.value.length; progress(); }
+      return new Blob(parts).arrayBuffer();
+    })(); locked.catch(() => {});
     async function open(password) {
-      button.disabled = true; note.textContent = 'Opening…';
-      let data; try { data = await locked; } catch { note.textContent = 'The page could not be loaded. Check your internet connection and reload.'; button.disabled = false; return; }
+      button.disabled = opening = true; progress();
+      let data; try { data = await locked; } catch { opening = false; note.textContent = 'The page could not be loaded. Check your internet connection and reload.'; button.disabled = false; return; }
       let plain;
       try {
         const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.trim()), 'PBKDF2', false, ['deriveKey']);
         const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: data.slice(0, 16), iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
         plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(16, 28) }, key, data.slice(28));
-      } catch { note.textContent = 'That password does not match. Check it and try again.'; button.disabled = false; field.select(); return; }
+      } catch { opening = false; note.textContent = 'That password does not match. Check it and try again.'; button.disabled = false; field.select(); return; }
       const head = new DataView(plain).getUint32(0, true), files = {}; let at = 4 + head, page;
       for (const [name, type, size] of JSON.parse(new TextDecoder().decode(plain.slice(4, at)))) {
         const part = plain.slice(at, at += size);
