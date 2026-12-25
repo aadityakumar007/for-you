@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>Private page</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 400 18px/1.5 Georgia, "Times New Roman", serif; }
+    body { display: grid; place-items: center; }
+    form { width: min(320px, 82vw); display: grid; gap: 14px; }
+    label { font-size: 24px; }
+    input { font: inherit; color: #fff; background: none; border: 0; border-bottom: 1px solid #8a8a8a; border-radius: 0; padding: 10px 2px; letter-spacing: .06em; }
+    input:focus { outline: none; border-bottom: 2px solid #fff; padding-bottom: 9px; }
+    button { font: inherit; justify-self: start; min-height: 46px; padding: 0 28px; color: #000; background: #fff; border: 0; border-radius: 23px; cursor: pointer; transition: opacity 160ms ease, transform 160ms cubic-bezier(.23, 1, .32, 1); }
+    button:active { transform: scale(.97); } button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    p { margin: 0; min-height: 3em; color: #c8c8c8; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <form>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
+    <button>Open</button>
+    <p role="status"></p>
+  </form>
+  <script>
+  (() => {
+    const form = document.querySelector('form'), field = document.getElementById('password'), button = form.querySelector('button'), note = form.querySelector('p');
+    const locked = fetch('locked.bin').then(r => { if (!r.ok) throw new Error('missing'); return r.arrayBuffer(); }); locked.catch(() => {});
+    async function open(password) {
+      button.disabled = true; note.textContent = 'Opening…';
+      let data; try { data = await locked; } catch { note.textContent = 'The page could not be loaded. Check your internet connection and reload.'; button.disabled = false; return; }
+      let plain;
+      try {
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.trim()), 'PBKDF2', false, ['deriveKey']);
+        const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: data.slice(0, 16), iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(16, 28) }, key, data.slice(28));
+      } catch { note.textContent = 'That password does not match. Check it and try again.'; button.disabled = false; field.select(); return; }
+      const head = new DataView(plain).getUint32(0, true), files = {}; let at = 4 + head, page;
+      for (const [name, type, size] of JSON.parse(new TextDecoder().decode(plain.slice(4, at)))) {
+        const part = plain.slice(at, at += size);
+        if (name === 'page') page = new TextDecoder().decode(part); else files[name] = URL.createObjectURL(new Blob([part], { type }));
+      }
+      window.FILES = files;
+      document.open(); document.write(page); document.close();
+    }
+    form.addEventListener('submit', e => { e.preventDefault(); open(field.value); });
+    const given = decodeURIComponent(location.hash.slice(1));               // a link that ends in #password opens by itself
+    if (given) { history.replaceState(null, '', location.pathname); open(given); }
+  })();
+  </script>
+</body>
+</html>
